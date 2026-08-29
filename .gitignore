@@ -1,0 +1,28 @@
+# build artifacts / scratch
+a.out
+*.vcd
+*.fst
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+*.nxt.tmp
+# EDA tool junk
+*.simv
+*.ucli
+csrc/
+xsim.dir/
+vivado*.jou
+vivado*.log
+.xpr/
+*.bit
+*.ltx
+# editor/OS
+.idea/
+.vscode/
+*.swp
+.DS_Store

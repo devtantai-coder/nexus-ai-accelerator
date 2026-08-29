@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Bit-exact golden vectors for fp32_addsub and fp32_mul.
+
+Golden = exact integer arithmetic (Python big ints) + single IEEE RN-even
+rounding, mirroring the RTL v0 rules: denormal inputs flushed to zero,
+subnormal outputs flushed to signed zero, overflow -> inf, default qNaN.
+"""
+import os
+import random
+
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fp32_vectors.vh")
+rng = random.Random(4242)
+
+
+def fp32_exact(bits):
+    s = bits >> 31
+    e = (bits >> 23) & 0xFF
+    m = bits & 0x7FFFFF
+    if e == 0:
+        return ("zero", s)                    # denormals flushed (v0)
+    if e == 0xFF:
+        return ("inf" if m == 0 else "nan", s)
+    return (s, (1 << 23) | m, e - 150)        # value = mant × 2^pos
+
+
+def add_exact_vals(x, y):
+    sx, mx, px = x
+    sy, my, py = y
+    p = min(px, py)
+    t = ((mx if sx == 0 else -mx) << (px - p)) \
+      + ((my if sy == 0 else -my) << (py - p))
+    if t == 0:
+        return None
+    return (1 if t < 0 else 0, abs(t), p)
+
+
+def round_fp32(v):
+    """Exact (sign, mag, pos) -> fp32 bits, RN-even, v0 flush rules."""
+    if v is None:
+        return 0
+    s, mag, p = v
+    msb = mag.bit_length() - 1
+    biased = p + msb + 127
+    if biased >= 255:
+        return (s << 31) | 0x7F800000
+    if biased <= 0:
+        return s << 31                        # underflow flush (v0)
+    if msb >= 23:
+        shift = msb - 23
+        kept = mag >> shift
+        if shift > 0:
+            dropped = mag & ((1 << shift) - 1)
+            half = 1 << (shift - 1)
+            if dropped > half or (dropped == half and (kept & 1)):
+                kept += 1
+                if kept == (1 << 24):
+                    kept = 1 << 23
+                    biased += 1
+                    if biased >= 255:
+                        return (s << 31) | 0x7F800000
+        return (s << 31) | (biased << 23) | (kept & 0x7FFFFF)
+    return (s << 31) | (biased << 23) | ((mag << (23 - msb)) & 0x7FFFFF)
+
+
+QNAN = 0x7FC00000
+
+
+def golden_addsub(a, b, sub):
+    va, vb = fp32_exact(a), fp32_exact(b)
+    sa = a >> 31
+    sb_eff = (b >> 31) ^ sub
+    ka, kb = va[0], vb[0]
+    if ka == "nan" or kb == "nan":
+        return QNAN
+    if ka == "inf" or kb == "inf":
+        if ka == "inf" and kb == "inf":
+            return QNAN if sa != sb_eff else (sa << 31) | 0x7F800000
+        if ka == "inf":
+            return (sa << 31) | 0x7F800000
+        return (sb_eff << 31) | 0x7F800000
+    if ka == "zero" and kb == "zero":
+        return (sa << 31) if sa == sb_eff else 0
+    if ka == "zero":
+        return (sb_eff << 31) if kb == "zero" else (sb_eff << 31) | (b & 0x7FFFFFFF)
+    if kb == "zero":
+        return (sa << 31) | (a & 0x7FFFFFFF)
+    xa = (sa, va[1], va[2])
+    xb = (sb_eff, vb[1], vb[2])
+    return round_fp32(add_exact_vals(xa, xb))
+
+
+def golden_mul(a, b):
+    va, vb = fp32_exact(a), fp32_exact(b)
+    sa, sb = a >> 31, b >> 31
+    rs = sa ^ sb
+    ka, kb = va[0], vb[0]
+    if ka == "nan" or kb == "nan":
+        return QNAN
+    if (ka == "inf" and kb == "zero") or (ka == "zero" and kb == "inf"):
+        return QNAN
+    if ka == "inf" or kb == "inf":
+        return (rs << 31) | 0x7F800000
+    if ka == "zero" or kb == "zero":
+        return rs << 31
+    return round_fp32((rs, va[1] * vb[1], va[2] + vb[2]))
+
+
+def rand_normal(lo, hi):
+    e = rng.randint(lo, hi)
+    m = rng.getrandbits(23)
+    s = rng.getrandbits(1)
+    return (s << 31) | (e << 23) | m
+
+
+INF_P, INF_N, QNAN_V = 0x7F800000, 0xFF800000, 0x7FC00000
+ZERO_P, ZERO_N = 0x00000000, 0x80000000
+
+add_vec, mul_vec = [], []
+
+# random bulk
+for _ in range(1500):
+    add_vec.append((rand_normal(40, 220), rand_normal(40, 220), rng.getrandbits(1)))
+    mul_vec.append((rand_normal(40, 220), rand_normal(40, 220)))
+# wide exponent gaps (alignment stress)
+for _ in range(300):
+    a = rand_normal(170, 220)
+    b = rand_normal(40, 90)
+    if rng.getrandbits(1):
+        a, b = b, a
+    add_vec.append((a, b, rng.getrandbits(1)))
+# near-overflow sums
+for _ in range(200):
+    add_vec.append((rand_normal(245, 253), rand_normal(245, 253), 0))
+# underflow -> flush
+for _ in range(100):
+    add_vec.append((rand_normal(1, 8), rand_normal(1, 8), rng.getrandbits(1)))
+    mul_vec.append((rand_normal(1, 8), rand_normal(1, 8)))
+# overflow products
+for _ in range(100):
+    mul_vec.append((rand_normal(200, 250), rand_normal(200, 250)))
+# cancellation: a == b with sub -> exact +0 ; a == -b with add -> exact +0
+for _ in range(60):
+    a = rand_normal(60, 200)
+    add_vec.append((a, a, 1))
+    add_vec.append((a, a ^ 0x80000000, 0))
+# specials
+specials = [ZERO_P, ZERO_N, INF_P, INF_N, QNAN_V, 0x3F800000, 0xBF800000,
+            0x7F7FFFFF, 0x00800000, 0xFF7FFFFF]
+for x in specials:
+    for y in specials:
+        add_vec.append((x, y, 0))
+        add_vec.append((x, y, 1))
+        mul_vec.append((x, y))
+
+with open(OUT, "w") as f:
+    f.write("// AUTO-GENERATED by gen_fp32_vectors.py — do not edit\n")
+    f.write("localparam int FADD_N = %d;\n" % len(add_vec))
+    f.write("localparam int FMUL_N = %d;\n" % len(mul_vec))
+    f.write("reg [31:0] fa_a [0:FADD_N-1]; reg [31:0] fa_b [0:FADD_N-1];\n")
+    f.write("reg        fa_sub [0:FADD_N-1]; reg [31:0] fa_r [0:FADD_N-1];\n")
+    f.write("reg [31:0] fm_a [0:FMUL_N-1]; reg [31:0] fm_b [0:FMUL_N-1];\n")
+    f.write("reg [31:0] fm_r [0:FMUL_N-1];\n")
+    f.write("initial begin\n")
+    for i, (a, b, sub) in enumerate(add_vec):
+        f.write("fa_a[%d]=32'h%08X; fa_b[%d]=32'h%08X; fa_sub[%d]=1'b%d; "
+                "fa_r[%d]=32'h%08X;\n"
+                % (i, a, i, b, i, sub, i, golden_addsub(a, b, sub)))
+    for i, (a, b) in enumerate(mul_vec):
+        f.write("fm_a[%d]=32'h%08X; fm_b[%d]=32'h%08X; fm_r[%d]=32'h%08X;\n"
+                % (i, a, i, b, i, golden_mul(a, b)))
+    f.write("end\n")
+
+print(f"wrote {OUT}: {len(add_vec)} add/sub vectors, {len(mul_vec)} mul vectors")
