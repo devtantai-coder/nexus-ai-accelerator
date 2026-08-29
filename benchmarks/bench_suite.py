@@ -171,6 +171,9 @@ def main():
     print("="*72)
 
     if args.json:
+        d = os.path.dirname(args.json)
+        if d:
+            os.makedirs(d, exist_ok=True)
         with open(args.json, "w") as f:
             json.dump(res, f, indent=2)
         print(f"JSON written: {args.json}")

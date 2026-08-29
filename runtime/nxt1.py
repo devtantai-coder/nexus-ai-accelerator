@@ -114,7 +114,12 @@ def unpack_td64(td):
 # --------------------------------------------------------------------------
 def write_nxt(path, tds, insns, sram_footprint, acc_tiles_mask, engine_mask,
               const=b""):
-    """tds: list of 64-byte TD64; insns: list of 64-bit ints."""
+    """tds: list of 64-byte TD64; insns: list of 64-bit ints.
+    Creates parent directories (fresh CI checkout has no build/)."""
+    import os
+    d = os.path.dirname(path)
+    if d:
+        os.makedirs(d, exist_ok=True)
     entry_pc = 0x40 + 64 * len(tds)
     hdr = bytearray(64)
     hdr[0:4] = MAGIC
