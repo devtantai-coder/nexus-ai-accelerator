@@ -1,5 +1,9 @@
 # NEXUS — AI-First Heterogeneous Accelerator
 
+[![CI](https://github.com/devtantai-coder/nexus-ai-accelerator/actions/workflows/ci.yml/badge.svg)](https://github.com/devtantai-coder/nexus-ai-accelerator/actions/workflows/ci.yml)
+![SystemVerilog](https://img.shields.io/badge/language-SystemVerilog-orange)
+![Tests](https://img.shields.io/badge/regression-22%2F22%20PASS-brightgreen)
+
 NEXUS is an AI-first heterogeneous accelerator architecture designed from the ground up
 for LLM training/inference, reasoning models, Transformers, MoE, multimodal, diffusion,
 vision, speech, embedding/recommendation, scientific AI, and HPC tensor workloads.
@@ -8,6 +12,44 @@ It is **not** a traditional GPU. It is a hybrid: GPU-style parallelism + TPU-sty
 efficiency + NPU-style specialization + dataflow execution + a deep memory hierarchy +
 high-speed interconnect — co-designed with its ISA, compiler, runtime, and PyTorch backend.
 
+## Quickstart — everything runs, today
+
+```bash
+git clone https://github.com/devtantai-coder/nexus-ai-accelerator.git
+cd nexus-ai-accelerator
+bash verification/run_all.sh        # 22/22 PASS: vectors, T1/T2 models, 12 RTL testbenches
+```
+
+Requires only `iverilog` (Icarus Verilog ≥ 11) and `python3` — no hardware, no EDA
+licenses. In ~30 seconds you get: 5 golden-vector generators, the analytic roofline
+model (T1), the cycle-approximate workload simulator with power model (T2), the
+compiler selftest, an end-to-end graph→NXT1-binary→execute loop, and 12 RTL
+testbenches — 4 of them bit-exact.
+
+Simulate a 70B-class model end to end, with energy per token:
+
+```bash
+python3 simulator/t2/nexus_sim.py --workload decode_b1    # tok/s, W, J/token
+python3 simulator/t2/nexus_sim.py --workload prefill_8k
+python3 benchmarks/production_opt.py                      # config sweep incl. tok/s/W
+```
+
+## What this is (honest status)
+
+A **pre-silicon architecture with executable evidence** — roughly the first 15–20% of
+the road to a product (TRL 3): every claim traces to a running model or a passing
+testbench. No silicon exists yet. RTL modules are verified at proof scale
+(e.g. systolic array N=8 vs spec 128). See `verification/README.md` for the full
+evidence table and every bug the tests caught.
+
+| Layer | Status |
+|---|---|
+| Spec + ISA | complete, cross-checked (T1 caught 5 spec errors) |
+| T1/T2 + power model | all selftests PASS; J/token + tok/s/W per workload |
+| RTL | 10 modules, 12 testbenches, >9k golden vectors, 4 suites bit-exact |
+| Compiler / runtime / NXT1 | alpha prototypes, end-to-end loop runs |
+| PyTorch backend | proof-of-concept |
+
 ## Read this first
 
 * **[NEXUS Architecture Specification v1.0](docs/NEXUS_Architecture_Specification_v1.0.md)** —
@@ -15,7 +57,7 @@ high-speed interconnect — co-designed with its ISA, compiler, runtime, and PyT
 
 Every performance number in this repository is labeled `[THEORETICAL]`, `[ESTIMATED]`,
 `[MEASURED]`, `[HYPOTHESIS]`, `[RESEARCH]`, `[PRACTICAL]`, `[UNKNOWN]`, or
-`[INSUFFICIENT DATA]`. Nothing is measured yet; nothing is claimed until it is run.
+`[INSUFFICIENT DATA]`. Nothing is claimed until it is run.
 
 ## Repository layout
 
